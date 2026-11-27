@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - ame-tir-mlir-checker
     paths:
       - ".github/workflows/ci-buddy-mlir.yml"
       - "CMakeLists.txt"
@@ -18,6 +19,8 @@ on:
       - "tilelang/utils/target.py"
       - "tilelang/env.py"
       - "tilelang/tladapter/**"
+      - "tilelang/tools/tir_mlir_checker/**"
+      - "examples/riscv/tir_mlir_check/**"
       - "tilelang/jit/adapter/riscv/**"
       - "testing/python/riscv/**"
       - "README.md"
@@ -37,6 +40,8 @@ on:
       - "tilelang/utils/target.py"
       - "tilelang/env.py"
       - "tilelang/tladapter/**"
+      - "tilelang/tools/tir_mlir_checker/**"
+      - "examples/riscv/tir_mlir_check/**"
       - "tilelang/jit/adapter/riscv/**"
       - "testing/python/riscv/**"
       - "README.md"
@@ -117,4 +122,5 @@ jobs:
             testing/python/riscv/test_riscv_toolchain.py \
             testing/python/riscv/test_riscv_tladapter_pipeline.py \
             testing/python/riscv/test_riscv_artifact_export.py \
+            testing/python/riscv/test_tir_mlir_checker.py \
             testing/python/riscv/codegen_ops

@@ -156,6 +156,8 @@ When adding support for a new TileLang operator, prefer this workflow:
 - [Build and Run on SG2044](./docs/get_started/BuildOnSG2044.md)
 - [RISC-V test suite layout](./testing/python/riscv/README.md)
 - [GEMM example](./examples/riscv/gemm/README.md)
+- [RISC-V TIR to MLIR Checker](./docs/riscv/tir-mlir-checker.md)
+- [AME operator optimization plan](./docs/riscv/ame-operator-optimization-plan.md)
 - [BOSC GEMM example](./examples/riscv/bosc/README.md)
 
 ## Contributing
