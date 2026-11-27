@@ -13,6 +13,7 @@ from tilelang import tvm
 from tilelang.engine import lower
 from tilelang.jit.adapter.riscv import load_host_module
 
+from ._host import HostPipeline
 from ._tir import Interpreter, UnsupportedTIR
 
 __all__ = ["CheckResult", "UnsupportedTIR", "check"]
@@ -71,6 +72,10 @@ def check(func, cases, *, rtol=0.0, atol=0.0, max_steps=1_000_000, dump_dir=None
     """
     if not isinstance(func, tvm.tir.PrimFunc):
         raise TypeError("Expected a TIR PrimFunc")
+    if not len(func.buffer_map):
+        raise UnsupportedTIR("The kernel has no argument buffers to compare")
+    if func.attrs is None or "global_symbol" not in func.attrs:
+        func = func.with_attr("global_symbol", "kernel")
     if not cases:
         raise ValueError("Provide at least one named case")
     if max_steps < 1 or any(not math.isfinite(tol) or tol < 0 for tol in (rtol, atol)):
@@ -97,7 +102,7 @@ def check(func, cases, *, rtol=0.0, atol=0.0, max_steps=1_000_000, dump_dir=None
             tir_args, mlir_args = _copy_args(args), _copy_args(args)
             Interpreter(tir_func, tir_args, max_steps).run()
             if library is None:
-                library = load_host_module(mlir_source, function_name=str(tir_func.attrs["global_symbol"]))
+                library = load_host_module(mlir_source, function_name=str(tir_func.attrs["global_symbol"]), pipeline=HostPipeline())
             library(*mlir_args)
             difference = _first_difference(name, tir_args, mlir_args, rtol, atol)
             if difference is not None:

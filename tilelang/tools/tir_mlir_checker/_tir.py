@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from math import prod
 
 import numpy as np
 
@@ -33,8 +34,18 @@ _BINARY = {
 _DTYPES = {
     np.dtype(name)
     for name in (
-        "bool", "int8", "int16", "int32", "int64",
-        "uint8", "uint16", "uint32", "uint64", "float16", "float32", "float64",
+        "bool",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "float16",
+        "float32",
+        "float64",
     )
 }
 
@@ -88,9 +99,12 @@ class Interpreter:
             raise UnsupportedTIR("TIR evaluation exceeded the step limit")
 
     def _layout(self, buffer):
-        if len(buffer.strides) or int(self.expr(buffer.elem_offset)) != 0:
+        shape = tuple(int(self.expr(x)) for x in buffer.shape)
+        strides = tuple(int(self.expr(x)) for x in buffer.strides)
+        contiguous = tuple(prod(shape[i + 1 :]) for i in range(len(shape)))
+        if (strides and strides != contiguous) or len(buffer.axis_separators) or int(self.expr(buffer.elem_offset)) != 0:
             raise UnsupportedTIR(f"Unsupported layout for buffer {buffer.name}")
-        return tuple(int(self.expr(x)) for x in buffer.shape), _dtype(buffer.dtype)
+        return shape, _dtype(buffer.dtype)
 
     def _address(self, node):
         buffer = node.buffer
@@ -103,6 +117,47 @@ class Interpreter:
         if len(index) != array.ndim or any(i < 0 or i >= n for i, n in zip(index, array.shape)):
             raise ValueError(f"Out-of-bounds TIR access to {buffer.name}{index}")
         return buffer, array, index
+
+    def _region(self, call):
+        if not isinstance(call, tir.Call) or getattr(call.op, "name", "") != "tl.tileop.region":
+            raise UnsupportedTIR("Expected a TileLang buffer region")
+        base, _, *extents = call.args
+        if not isinstance(base, tir.BufferLoad) or base.buffer not in self.buffers:
+            raise UnsupportedTIR("Expected a region of a bound buffer")
+        array = self.buffers[base.buffer]
+        starts = [int(self.expr(index)) for index in base.indices]
+        sizes = [int(self.expr(extent)) for extent in extents]
+        if len(starts) != array.ndim or len(sizes) != array.ndim:
+            raise UnsupportedTIR("Region rank does not match the buffer rank")
+        if any(start < 0 or size < 0 or start + size > dim for start, size, dim in zip(starts, sizes, array.shape)):
+            raise UnsupportedTIR("Tile operations require in-bounds regions")
+        index = tuple(slice(start, start + size) for start, size in zip(starts, sizes))
+        mask = self.initialized.get(base.buffer)
+        return array[index or ...], mask[index or ...] if mask is not None else None
+
+    def _evaluate(self, value):
+        if isinstance(value, tir.Call):
+            op = getattr(value.op, "name", "")
+            if op == "tl.tileop.copy":
+                source, source_mask = self._region(value.args[0])
+                dest, dest_mask = self._region(value.args[1])
+                if source.shape != dest.shape or source.dtype != dest.dtype or np.shares_memory(source, dest):
+                    raise UnsupportedTIR("Tile copy requires matching regions with separate storage")
+                self._step(dest.size)
+                if source_mask is not None and not source_mask.all():
+                    raise ValueError("Tile copy reads uninitialized data")
+                np.copyto(dest, source)
+                if dest_mask is not None:
+                    dest_mask[...] = True
+                return
+            if op == "tl.tileop.fill":
+                dest, dest_mask = self._region(value.args[0])
+                self._step(dest.size)
+                dest[...] = self.expr(value.args[1])
+                if dest_mask is not None:
+                    dest_mask[...] = True
+                return
+        self.expr(value)
 
     def expr(self, node):
         self._step()
@@ -177,6 +232,18 @@ class Interpreter:
         elif isinstance(node, tir.LetStmt):
             with _bindings(self.variables, [(node.var, self.expr(node.value))]):
                 self.stmt(node.body)
+        elif isinstance(node, tir.AttrStmt) and node.attr_key == "tilelang_assume":
+            if not self.expr(node.node):
+                raise ValueError(f"TIR assumption failed: {node.value}")
+            self.stmt(node.body)
+        elif isinstance(node, tir.AttrStmt) and node.attr_key == "thread_extent":
+            binding = node.node
+            if not isinstance(binding, tir.IterVar) or int(self.expr(node.value)) != 1:
+                raise UnsupportedTIR("Only launches with extent one are supported")
+            if not binding.thread_tag.startswith(("blockIdx.", "threadIdx.")):
+                raise UnsupportedTIR(f"Unsupported launch binding {binding.thread_tag}")
+            with _bindings(self.variables, [(binding.var, _dtype(binding.var.dtype).type(0))]):
+                self.stmt(node.body)
         elif isinstance(node, tir.BlockRealize):
             if self.expr(node.predicate):
                 block = node.block
@@ -189,12 +256,12 @@ class Interpreter:
             with _bindings(self.buffers, ()), _bindings(self.initialized, ()):
                 for buffer in node.alloc_buffers:
                     shape, dtype = self._layout(buffer)
-                    self._step(int(np.prod(shape, dtype=object)))
+                    self._step(prod(shape))
                     self.buffers[buffer] = np.empty(shape, dtype=dtype)
                     self.initialized[buffer] = np.zeros(shape, dtype=np.bool_)
                 self.stmt(node.body)
         elif isinstance(node, tir.Evaluate):
-            self.expr(node.value)
+            self._evaluate(node.value)
         elif isinstance(node, tir.AssertStmt):
             if not self.expr(node.condition):
                 raise ValueError(f"TIR assertion failed: {node.message}")

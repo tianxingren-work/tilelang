@@ -7,8 +7,9 @@ structured MLIR from the same compilation. The RISC-V builder applies
 pass to the captured TIR before running it.
 
 The TIR runs in a small interpreter. The emitted MLIR runs through the
-existing TileLang host adapter. The checker gives both sides copies of the
-same inputs and compares every argument buffer after execution.
+TileLang host adapter with the configured MLIR optimizer. The checker gives
+both sides copies of the same inputs and compares every argument buffer
+after execution.
 
 ## Run the example
 
@@ -41,9 +42,10 @@ the supported subset. `--dump-dir` saves `input.tir` and `output.mlir`.
 The TIR interpreter covers serial and unrolled loops, blocks, scalar
 arithmetic and comparisons, branch conditions, casts, and reads and writes
 through contiguous buffers. It also covers reductions expressed with these
-operations after block initialization has been lowered. Vector expressions,
-thread bindings, buffer views, and most intrinsic calls can return an
-unsupported result.
+operations after block initialization has been lowered. TileLang kernels can
+use launches with extent one, tile fills, and tile copies between matching,
+non-overlapping regions. Vector expressions, wider thread launches, buffer
+views, and other tile intrinsics can return an unsupported result.
 
 Integer results compare exactly. For floating-point results, both
 tolerances default to zero. Set `--atol` or `--rtol` when the operator allows
@@ -52,7 +54,7 @@ equal and requires infinities to have the same sign.
 
 A match applies to the supplied inputs. For differences, inspect the dumped
 IR and reproduce the case with the host adapter to distinguish code
-generation from host execution problems. Run case files from sources you trust.
+generation from host execution problems.
 
 The use of paired IR snapshots and concrete input comparisons follows the
 design of the [standalone TIR to MLIR checker](https://github.com/wyleeyuan/tilelang-tir-mlir-checker).

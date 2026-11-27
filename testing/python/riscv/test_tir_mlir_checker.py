@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from tilelang import tvm
+from tilelang import language as T
 from tilelang.tools import tir_mlir_checker as checker
 from tilelang.tools.tir_mlir_checker._tir import Interpreter
 
@@ -52,6 +53,45 @@ def test_reports_unsupported_tir():
         Interpreter(func, cases["mixed_signs"], 1).run()
 
 
+def _tile_copy_and_fill():
+    @T.prim_func
+    def copy_and_fill(
+        source: T.Tensor((4,), "float32"),
+        copy_out: T.Tensor((4,), "float32"),
+        fill_out: T.Tensor((4,), "float32"),
+    ):
+        with T.Kernel(1, threads=1):
+            scratch = T.alloc_shared((4,), "float32")
+            T.copy(source, scratch)
+            T.copy(scratch, copy_out)
+            T.fill(fill_out, 3)
+
+    return copy_and_fill
+
+
+def _copy_and_fill_args():
+    return (
+        np.arange(4, dtype=np.float32),
+        np.full(4, np.nan, dtype=np.float32),
+        np.full(4, np.nan, dtype=np.float32),
+    )
+
+
+def test_interprets_tile_copy_and_fill():
+    args = _copy_and_fill_args()
+    Interpreter(_tile_copy_and_fill(), args, 1000).run()
+    np.testing.assert_array_equal(args[1], args[0])
+    np.testing.assert_array_equal(args[2], np.full(4, 3, dtype=np.float32))
+
+
+def test_checks_tilelang_copy_and_fill():
+    func = _tile_copy_and_fill()
+    if "Placeholder MLIR module" in checker.lower(func, target="riscv").kernel_source:
+        pytest.skip("TileLang was built without RISC-V MLIR")
+    result = checker.check(func, {"copy and fill": _copy_and_fill_args()})
+    assert result.passed, result.differences
+
+
 def test_reports_first_difference_and_preserves_cases(monkeypatch):
     func, cases = _cases()
 
@@ -67,7 +107,7 @@ def test_reports_first_difference_and_preserves_cases(monkeypatch):
         kernel_source = "test MLIR"
 
     monkeypatch.setattr(checker, "lower", lambda func, target: Artifact())
-    monkeypatch.setattr(checker, "load_host_module", lambda source, function_name: Library())
+    monkeypatch.setattr(checker, "load_host_module", lambda source, **options: Library())
     result = checker.check(func, cases)
     assert result.cases == 2
     assert result.differences == (checker.Difference("mixed_signs", 2, (0,), "6.0", "-4.0"),)
@@ -87,9 +127,9 @@ def test_real_lowering_and_arithmetic_change(tmp_path, monkeypatch):
     assert "def add" in (tmp_path / "input.tir").read_text()
     assert "func.func @add" in (tmp_path / "output.mlir").read_text()
 
-    def load_changed_mlir(source, *, function_name):
+    def load_changed_mlir(source, **options):
         assert "arith.addf" in source
-        return native_loader(source.replace("arith.addf", "arith.subf", 1), function_name=function_name)
+        return native_loader(source.replace("arith.addf", "arith.subf", 1), **options)
 
     monkeypatch.setattr(checker, "load_host_module", load_changed_mlir)
     changed = checker.check(func, cases)
